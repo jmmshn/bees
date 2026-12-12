@@ -103,7 +103,7 @@ A ring held because the worker was busy, at a menu or being typed into says why 
 | Change | When | What it takes first |
 |---|---|---|
 | `--mode auto` with agy's terminal sandbox, so workers run unattended with agy's reviewer judging each command that leaves the sandbox | Not yet (R60); revisit in bees-13.13.26 when agy quota returns (~2026-10-28) or Google answers [antigravity-cli#1204](https://github.com/google-antigravity/antigravity-cli/issues/1204) | The keeper installs a per-binary AppArmor profile for agy (`/etc/apparmor.d/agy`, `flags=(unconfined) { userns, }`, drafted in bees-13.13.25), never `kernel.apparmor_restrict_unprivileged_userns = 0` machine-wide. Then probe that agy's sandbox lets `git push` and `gh pr create` out (it has no network, so they must leave it and be approved), since a sandbox that blocks them breaks the PR handoff. On macOS the sandbox is Seatbelt and needs no host change. |
-| `--dangerously-skip-permissions` | Off; bs never passes it | (a) a probe shows `PreToolUse` hooks, so `bs guard`, still run and deny under it (the evidence in bees-13.13.25 says they do, unprobed here), and `bs guard` becomes deny-by-default on every tool, since the flag removes the only gate that judges a command; (b) `main` is protected (bees' is); (c) workers get a fine-grained GitHub token scoped to the repo (today's has `repo` and `admin:public_key`); (d) the beads store is backed up. |
+| `--dangerously-skip-permissions` | Off; bs never passes it | (a) a probe shows `PreToolUse` hooks, so `bs guard`, still run and deny under it (the evidence in bees-13.13.25 says they do, unprobed here), and `bs guard` becomes deny-by-default on every tool, since the flag removes the only gate that judges a command; (b) `main` is protected (bees' is); (c) workers get a fine-grained GitHub token scoped to the repo (today's has `repo` and `admin:public_key`); (d) the beads store and the logbooks are backed up: [Back up the stores](#back-up-the-stores) (bees-13.13.33). |
 | A queen on agy | bees-13.13.11 | A queen's held ring has no `Stop` hook to show it yet: it waits for `bs ring` or her next `bs inbox`. |
 
 #### Future agy work that would simplify bs
@@ -117,6 +117,23 @@ The first two rows and the last are [ADR-0011's watch list](adr/0011-ring-by-pus
 | agy ships an AppArmor profile, or a sandbox that works on stock Ubuntu | `--mode auto` with no keeper setup; `mode.go`'s fallback check stays as the guard. |
 | `Stop` hooks on cancelled turns, and richer `Stop` payloads | A turn cancelled at a prompt still shows its unread mail, so fewer rings wait for `bs ring`. |
 | herdr refuses `agent prompt` while a permission menu is on screen | Closes the menu race whatever agy does; `Menu` goes from `Ring(agy)`. |
+
+## Back up the stores
+
+The beads store (`~/.local/share/beads/.beads`, local only, no remote) and the logbooks (`~/.local/share/bees/*.db`) hold every bead and every message; nothing else has a copy. bd's own 15-minute backup (`.beads/backup/`) sits inside the store, so whatever deletes the store deletes it too. `scripts/backup-stores` takes a snapshot outside it:
+
+```sh
+scripts/backup-stores              # snapshot into ~/.local/share/bees-backups/<UTC stamp>/, keep the newest 14
+scripts/backup-stores --keep 30 /mnt/usb/bees   # another place, longer retention (or BEES_BACKUP_DIR)
+scripts/backup-stores --drill      # restore the newest snapshot into a temp dir and check it
+```
+
+- Beads: every database on the beads Dolt sql-server, copied by `CALL dolt_backup('sync-url', ...)`, Dolt's own consistent copy (never `cp` a live Dolt dir), plus `bd export --all` as plain JSONL. It adds no bd remote.
+- Logbooks: each `*.db` through SQLite's online backup API, consistent under WAL, then `PRAGMA integrity_check`.
+- `MANIFEST` records each database's row count (issues, entries). A snapshot is written to `<stamp>.partial` and renamed only when complete; retention deletes only complete `<stamp>` dirs beyond the newest N, and stale partials.
+- `--drill` restores each Dolt backup with `dolt backup restore` and checks each logbook, comparing counts with the `MANIFEST`; it exits 1 on any mismatch. Run first on 2026-12-11: 952 issues and every logbook restored.
+
+To restore for real, stop every bs session and the beads Dolt server, move the damaged `.beads/embeddeddolt/beads` aside, then run `dolt backup restore file://<snapshot>/dolt/beads beads` in `.beads/embeddeddolt/` and copy `<snapshot>/bees/<project>.db` over a logbook. Scheduling it (a systemd user timer or cron) is a config change the keeper installs; the script only runs when called.
 
 ## Who bs takes you for
 

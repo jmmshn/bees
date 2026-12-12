@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Snapshot the shared beads store and the bs logbooks into a dated directory, with retention.
+#
+#   scripts/backup-stores [--keep N] [DEST]   take a snapshot (DEST default ~/.local/share/bees-backups, keep 14)
+#   scripts/backup-stores --drill [SNAPSHOT]  restore a snapshot (default: the newest) into a temp dir and check it
+#
+# Beads: every database on the beads Dolt sql-server, through CALL dolt_backup('sync-url', ...), which is
+# Dolt's own consistent copy (never cp the live store), plus `bd export --all` as plain JSONL.
+# Logbooks: each ~/.local/share/bees/*.db through SQLite's online backup API, which is consistent under WAL.
+# A snapshot is written to <stamp>.partial and renamed only when complete; retention deletes only complete
+# <stamp> directories beyond the newest N, and stale .partial ones. It adds no bd remote.
+set -euo pipefail
+
+DEST=${BEES_BACKUP_DIR:-$HOME/.local/share/bees-backups}
+KEEP=14
+DRILL=
+BEADS_DIR=${BEADS_DIR:-$HOME/.local/share/beads/.beads}
+LOGBOOKS=${BEES_LOGBOOK_DIR:-$HOME/.local/share/bees}
+DOLT_HOST=${BEADS_DOLT_HOST:-127.0.0.1}
+DOLT_PORT=${BEADS_DOLT_PORT:-$(cat "$BEADS_DIR/dolt-server.port" 2>/dev/null || echo 3307)}
+STAMP_RE='^[0-9]{8}T[0-9]{6}Z$'
+
+die() { echo "backup-stores: $*" >&2; exit 1; }
+dsql() { dolt --host "$DOLT_HOST" --port "$DOLT_PORT" --no-tls -u root -p "" "$@"; }
+
+while [ $# -gt 0 ]; do
+	case $1 in
+	--keep) KEEP=${2:?--keep needs N}; shift 2 ;;
+	--drill) DRILL=1; shift ;;
+	-h | --help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-*) die "unknown flag $1" ;;
+	*) break ;;
+	esac
+done
+[[ $KEEP =~ ^[1-9][0-9]*$ ]] || die "--keep must be a positive integer, got $KEEP"
+for t in dolt python3 bd; do command -v "$t" >/dev/null || die "$t not on PATH"; done
+
+# sqlite_backup SRC DST: copy SRC with SQLite's online backup API; print its entry count.
+sqlite_backup() {
+	python3 -I - "$1" "$2" <<'EOF'
+import sqlite3, sys
+src = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)
+src.close()
+ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
+if ok != "ok":
+    sys.exit(f"{sys.argv[2]}: integrity_check: {ok}")
+tables = {r[0] for r in dst.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+print(dst.execute("SELECT count(*) FROM entries").fetchone()[0] if "entries" in tables else "-")
+dst.close()
+EOF
+}
+
+# sqlite_check DB: integrity-check DB and print its entry count.
+sqlite_check() {
+	python3 -I - "$1" <<'EOF'
+import sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+ok = db.execute("PRAGMA integrity_check").fetchone()[0]
+if ok != "ok":
+    sys.exit(f"{sys.argv[1]}: integrity_check: {ok}")
+tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+print(db.execute("SELECT count(*) FROM entries").fetchone()[0] if "entries" in tables else "-")
+EOF
+}
+
+# dolt_count DB [local]: rows in DB's issues table (from the server, or the restored repo in cwd), else "-".
+dolt_count() {
+	local q="SELECT count(*) FROM issues" out
+	if [ "${2:-}" = local ]; then
+		dolt sql -r csv -q "SHOW TABLES" | grep -qx issues || { echo -; return; }
+		out=$(dolt sql -r csv -q "$q")
+	else
+		dsql --use-db "$1" sql -r csv -q "SHOW TABLES" | grep -qx issues || { echo -; return; }
+		out=$(dsql --use-db "$1" sql -r csv -q "$q")
+	fi
+	echo "$out" | tail -1
+}
+
+drill() {
+	local snap=${1:-}
+	if [ -z "$snap" ]; then
+		snap=$(find "$DEST" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -E "$STAMP_RE" | sort | tail -1)
+		[ -n "$snap" ] || die "no snapshot in $DEST"
+		snap=$DEST/$snap
+	fi
+	[ -f "$snap/MANIFEST" ] || die "$snap has no MANIFEST: not a complete snapshot"
+	local fail=0 kind name want got
+	DRILL_TMP=$(mktemp -d)
+	trap 'rm -rf "$DRILL_TMP"' EXIT
+	echo "drill: restoring $snap into $DRILL_TMP"
+	while read -r kind name want; do
+		case $kind in
+		dolt)
+			(cd "$DRILL_TMP" && dolt backup restore "file://$snap/dolt/$name" "$name" >/dev/null)
+			got=$(cd "$DRILL_TMP/$name" && dolt_count "$name" local) ;;
+		sqlite) got=$(sqlite_check "$snap/bees/$name") ;;
+		*) continue ;;
+		esac
+		if [ "$got" = "$want" ]; then
+			echo "  ok   $kind $name: $got"
+		else
+			echo "  FAIL $kind $name: restored $got, snapshot recorded $want"
+			fail=1
+		fi
+	done <"$snap/MANIFEST"
+	[ "$fail" = 0 ] || die "drill failed for $snap"
+	echo "drill: $snap restores"
+}
+
+snapshot() {
+	[ $# -le 1 ] || die "one DEST at most"
+	DEST=${1:-$DEST}
+	mkdir -p "$DEST"
+	DEST=$(cd "$DEST" && pwd)
+	local stamp part db n f try after
+	stamp=$(date -u +%Y%m%dT%H%M%SZ)
+	part=$DEST/$stamp.partial
+	[ ! -e "$DEST/$stamp" ] || die "$DEST/$stamp already exists"
+	mkdir -p "$part/dolt" "$part/bees"
+	: >"$part/MANIFEST"
+
+	# Beads: Dolt-native backups of every user database on the server.
+	for db in $(dsql sql -r csv -q "SHOW DATABASES" | tail -n +2); do
+		case $db in information_schema | mysql) continue ;; esac
+		# Count before and after: a write in between makes the recorded count unsure, so sync again.
+		for try in 1 2 3; do
+			n=$(dolt_count "$db")
+			dsql --use-db "$db" sql -q "CALL dolt_backup('sync-url', 'file://$part/dolt/$db')" >/dev/null
+			after=$(dolt_count "$db")
+			[ "$n" != "$after" ] || break
+		done
+		[ "$n" = "$after" ] || die "$db kept changing during backup ($n -> $after); retry later"
+		echo "dolt $db $n" >>"$part/MANIFEST"
+	done
+	BEADS_DIR=$BEADS_DIR bd export --all -o "$part/beads-export.jsonl" >/dev/null
+	cp "$BEADS_DIR/config.yaml" "$BEADS_DIR/metadata.json" "$part/" 2>/dev/null || true
+	cp "$BEADS_DIR/embeddeddolt/config.yaml" "$part/dolt/server-config.yaml" 2>/dev/null || true
+
+	# Logbooks: SQLite online backups.
+	for f in "$LOGBOOKS"/*.db; do
+		[ -e "$f" ] || continue
+		n=$(sqlite_backup "$f" "$part/bees/$(basename "$f")")
+		echo "sqlite $(basename "$f") $n" >>"$part/MANIFEST"
+	done
+
+	mv "$part" "$DEST/$stamp"
+	echo "snapshot: $DEST/$stamp ($(du -sh "$DEST/$stamp" | cut -f1))"
+	sed 's/^/  /' "$DEST/$stamp/MANIFEST"
+
+	# Retention: complete snapshots beyond the newest KEEP, and stale partials of earlier runs.
+	find "$DEST" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E "$STAMP_RE" | sort -r | tail -n +$((KEEP + 1)) |
+		while read -r old; do rm -rf "${DEST:?}/$old" && echo "pruned: $old"; done
+	find "$DEST" -mindepth 1 -maxdepth 1 -type d -name '*.partial' -printf '%f\n' |
+		while read -r old; do [ "$old" = "$stamp.partial" ] || { rm -rf "${DEST:?}/$old" && echo "pruned: $old"; }; done
+}
+
+if [ -n "$DRILL" ]; then drill "$@"; else snapshot "$@"; fi

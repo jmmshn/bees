@@ -47,7 +47,7 @@ The waiter's one virtue is uniformity: every harness can run it. That isn't wort
 
 ## Why agy can't take a push today
 
-- `send_message` to an idle interactive session waits until someone next types a prompt: [antigravity-cli#1022](https://github.com/google-antigravity/antigravity-cli/issues/1022), open since 2026-09-14, assigned, no PR or milestone as of agy 1.4.6.
+- `send_message` to an idle interactive session waits until someone next types a prompt: [antigravity-cli#1022](https://github.com/google-antigravity/antigravity-cli/issues/1022), open since 2026-09-14, assigned, no PR or milestone as of agy 1.4.6; still open at agy 1.5.29 (re-checked 2026-12-11, bees-13.13.17: a comment reports it on 1.5.18), and the typed ring, the Stop hook's hold and the screen read all still work on 1.5.29.
 - `agentapi send-message` needs the language server's CSRF token and exits 0 on error, so bs can't tell a delivered ring from a failed one (motif 11).
 - Only a background command's exit wakes an idle agy: [concord-mcp#274](https://github.com/Get-Concord-AI/concord-mcp/pull/274) (agy 1.4.4), and seen in our dogfood (#168, agy 1.4.6).
 - Remote control (`agy remote-control daemon`, `--remote-control`) can drive a live session, but only through Google's account and servers, with no local API.

@@ -220,7 +220,13 @@ func (d *doctor) harness() {
 		d.line("ok", name, "%s %s", at, v)
 	}
 	if s.Harness == agy.Name && at != "" {
-		d.agySignIn(at)
+		out, ok := d.agySignIn(at)
+		d.agyModels(at, out, ok)
+	} else if s.model(agy.Name, false)+s.model(agy.Name, true) != "" {
+		if at, found := checks.LookPath(d.path, s.program(agy.Name)); found {
+			out, err := d.agyModelList(at)
+			d.agyModels(at, out, err == nil)
+		}
 	}
 	if s.Harness == agy.Name && err == nil {
 		d.line("ok", "agy ring", "agy %s can't be pushed a doorbell, so bs types it into an idle agy's empty input box (herdr agent prompt); re-probe a new agy against the watch list in docs/adr/0011-ring-by-push-where-the-harness-allows.md", v)
@@ -279,20 +285,58 @@ func (d *doctor) agyVersion(at, raw string, ok bool) {
 // herdr server started over ssh hands them to every pane (bees-13.13.13). agy models asks
 // agy's server, so a check that can't tell warns too. It runs in the temp dir: agy logs
 // its cwd as a workspace dir, and an agy session's cwd can be its start dir (bees-13.13.18).
-func (d *doctor) agySignIn(at string) {
-	argv := []string{"env"}
-	for _, v := range agy.Remote {
-		argv = append(argv, "-u", v)
-	}
-	ctx, cancel := context.WithTimeout(d.r.ctx, 20*time.Second)
-	defer cancel()
-	switch _, err := d.r.ports.Run.Run(ctx, os.TempDir(), append(argv, at, "models")...); {
+// It returns what agy models printed, and whether it answered.
+func (d *doctor) agySignIn(at string) ([]byte, bool) {
+	out, err := d.agyModelList(at)
+	switch {
 	case err != nil && strings.Contains(strings.ToLower(err.Error()), "sign in"):
 		d.line("WARN", "agy sign-in", "%s isn't signed in as workers run it (without %s), so an agy worker can't start: run agy once to sign in", at, strings.Join(agy.Remote, ", "))
 	case err != nil:
 		d.line("WARN", "agy sign-in", "can't tell whether workers' agy is signed in: %v", err)
 	default:
 		d.line("ok", "agy sign-in", "%s models answers without %s", at, strings.Join(agy.Remote, ", "))
+	}
+	return out, err == nil
+}
+
+// agyModelList runs agy at's models as a worker's agy runs, without agy.Remote, from the
+// temp dir.
+func (d *doctor) agyModelList(at string) ([]byte, error) {
+	argv := []string{"env"}
+	for _, v := range agy.Remote {
+		argv = append(argv, "-u", v)
+	}
+	ctx, cancel := context.WithTimeout(d.r.ctx, 20*time.Second)
+	defer cancel()
+	return d.r.ports.Run.Run(ctx, os.TempDir(), append(argv, at, "models")...)
+}
+
+// agyModels checks each configured agy model ([worker.agy] and [queen.agy] model) is a name
+// agy models lists: agy takes an unknown --model, says so only on screen, and runs its
+// default instead (bees-13.13.22). Its lines are "<name>\t<label>"; either one counts. It
+// says nothing when no agy model is set, and can't tell when agy models didn't answer.
+func (d *doctor) agyModels(at string, out []byte, answered bool) {
+	var names []string
+	known := map[string]bool{}
+	for _, l := range strings.Split(string(out), "\n") {
+		name, label, _ := strings.Cut(strings.TrimSpace(l), "\t")
+		if name == "" || strings.Contains(name, " ") {
+			continue // "Fetching available models..."
+		}
+		names = append(names, name)
+		known[name], known[strings.TrimSpace(label)] = true, true
+	}
+	for _, role := range []string{"worker", "queen"} {
+		m := d.r.s.model(agy.Name, role == "queen")
+		switch {
+		case m == "":
+		case !answered || len(names) == 0:
+			d.line("WARN", "agy model", "can't check [%s.agy] model = %q: %s models listed none", role, m, at)
+		case !known[m]:
+			d.line("WARN", "agy model", "[%s.agy] model = %q isn't a model %s models lists, so agy runs its default instead: set one of %s", role, m, at, strings.Join(names, ", "))
+		default:
+			d.line("ok", "agy model", "[%s.agy] model = %q is one %s models lists", role, m, at)
+		}
 	}
 }
 

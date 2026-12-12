@@ -384,6 +384,26 @@ func TestDoctorAgySignIn(t *testing.T) {
 	}
 }
 
+// bees-13.13.22: doctor checks each configured agy model is a name agy models lists, by
+// id or label, under any harness agy is found for; an unknown one warns naming the valid ones.
+func TestDoctorAgyModel(t *testing.T) {
+	r := newDoctorRig(t)
+	r.write("config.toml", "[paths]\nlogbook_dir = \""+r.logbook+"\"\n")
+	r.write("projects/mytoy.toml", "[worker.agy]\nmodel = \"argon-high\"\n[queen.agy]\nmodel = \"Gemini 4 Neon (High)\"\n")
+	r.stub("agy", `case $1 in --version) echo 1.5.29;; models) echo "Fetching available models..."; printf 'gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\n';; esac`)
+	agyAt := filepath.Join(r.bin, "agy")
+	code, out := r.doctor()
+	wantIn(t, out, `WARN agy model: [worker.agy] model = "argon-high" isn't a model `+agyAt+` models lists, so agy runs its default instead: set one of gemini-4-neon-high, gemini-4-neon-low`)
+	wantIn(t, out, `ok   agy model: [queen.agy] model = "Gemini 4 Neon (High)" is one `+agyAt+` models lists`)
+	if code != 0 {
+		t.Errorf("a warning failed doctor: exit %d\n%s", code, out)
+	}
+	r.write("projects/mytoy.toml", "")
+	if _, out = r.doctor(); strings.Contains(out, "agy model:") {
+		t.Errorf("no agy model set, yet doctor checks one:\n%s", out)
+	}
+}
+
 // bees-13.13.28: doctor fails when agy would list the start dir ahead of the queen's repo
 // or a worker's worktree, as every agy start is then refused; under another harness, where
 // only --harness agy would be, it warns, and says nothing when the order is right.

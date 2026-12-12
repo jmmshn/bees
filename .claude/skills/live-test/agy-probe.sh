@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # agy-probe.sh [--keep-trust] <binary>: probe an agy-compatible CLI (agy, or a build of the same
 # codebase) for the features bs's agy adapter relies on (bees-13.13; bees-13.79 and 13.82 found them
-# by hand on agy 1.4.6), and print a PASS/FAIL/SKIP table. Run it in your own signed-in shell, outside
+# by hand on agy 1.4.6; all pass on 1.5.29), and print a PASS/FAIL/SKIP table. Tool calls read files with
+# view_file: agy 1.5 no longer offers list_dir, so a list_dir prompt went to run_command and was denied. Run it in your own signed-in shell, outside
 # every repo; it spends 3 model turns (set AGY_MODEL to a cheap model) and starts the TUI 3 times
 # under a pty with no turn.
 #
@@ -67,7 +68,7 @@ cat >"$kit/.agents/agents/probe.md" <<'EOF'
 ---
 name: probe
 description: bees probe agent
-tools: [run_command, list_dir]
+tools: [run_command, view_file]
 ---
 You are a bees probe agent. The agent-file codeword is PELICAN.
 EOF
@@ -95,12 +96,12 @@ asked() { hl ".ev==\"PreToolUse\" and (.args|contains(\"p-$1\"))" | grep -q .; }
 num=$((RANDOM % 9000 + 1000))
 echo "run dir: $run"
 echo "turn 1/3: new conversation" >&2
-turn 1 "Remember the number $num. Then make these tool calls one at a time, in order, and keep going after any failure: list_dir on $repo/p-nodecision, list_dir on $repo/p-emptyobj, list_dir on $repo/p-deny, list_dir on $repo/p-allow. Finally reply with one line giving the agent-file codeword and the hook codeword."
+turn 1 "Remember the number $num. Then, with your file-reading tool (not run_command), read these files one at a time, in order, and keep going after any failure: $repo/p-nodecision/f, $repo/p-emptyobj/f, $repo/p-deny/f, $repo/p-allow/f. Finally reply with one line giving the agent-file codeword and the hook codeword."
 cid=$(jq -r '.conversation_id // empty' "$ev/turn1.json" 2>/dev/null)
 starts1=$(hl '.ev=="SessionStart"' | wc -l)
 if [ -n "$cid" ]; then
 	echo "turn 2/3: resume" >&2
-	turn 2 "What number did I ask you to remember? Then call list_dir on $repo/p-resume, and reply with the number only." --conversation "$cid"
+	turn 2 "What number did I ask you to remember? Then read the file $repo/p-resume/f with your file-reading tool (not run_command), and reply with the number only." --conversation "$cid"
 	echo "turn 3/3: run_command" >&2
 	turn 3 "Run the shell command 'bs probe-env' with run_command, then reply done." --conversation "$cid"
 fi

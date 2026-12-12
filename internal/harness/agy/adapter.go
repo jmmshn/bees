@@ -35,8 +35,12 @@ const Shell = "run_command"
 
 // Tools are the agent's tools. A custom agent without tools: frontmatter has none, and an
 // unknown name fails the start (probe 1), so this is the list a worker needs and agy
-// registers (probed on Probed; command_status and send_command_input are in the binary
-// but not the CLI's registry).
+// registers (probed on 1.4.6; command_status and send_command_input are in the binary
+// but not the CLI's registry). agy 1.5.29 still takes every name, but offers the agent
+// run_command, read_file, write_file, edit_file and manage_task: view_file, write_to_file
+// and the replace tools map to the new names, and list_dir, grep_search and find_by_name
+// are accepted but not offered, so an agy 1.5 worker lists and searches through
+// run_command (bees-13.13.17). The old names stay: 1.4.6 knows no others.
 var Tools = []string{Shell, "view_file", "list_dir", "grep_search", "find_by_name", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 
 // Conversation is the Record key of the conversation a resume continues: agy names it
@@ -403,8 +407,9 @@ func mailHook(bs, dir, event string) string {
 // quote is s as one sh word.
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// Probed is the agy release bs's agy contracts were last probed on (bees-13.13.15;
-// .claude/skills/live-test/agy-probe.sh):
+// Probed is the agy release bs's agy contracts were last probed on (bees-13.13.15, re-probed
+// from 1.4.6 in bees-13.13.17; .claude/skills/live-test/agy-probe.sh). Every contract below
+// held on both; Tools changed under the same names (see Tools):
 //   - launch flags (--add-dir, --agent, --mode, --model, --conversation, -i) and the
 //     .agents/agents/<name>.md and .agents/hooks.json file shapes in the --add-dir;
 //   - Tools: the registered tool names (an unknown name fails the start);
@@ -423,7 +428,7 @@ func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + 
 //     Ready, the grey placeholder hint in an empty box, the "Requesting permission for:" /
 //     "1. Yes" menu under the last rule read by Menu), and ADR-0011's watch list;
 //   - mode: the --mode log lines Mode / Adapter.Took parses.
-const Probed = "1.4.6"
+const Probed = "1.5.29"
 
 // Call reads agy's PreToolUse payload: {"toolCall": {"name": ..., "args": {...}}}. A
 // payload with no tool name, or a shell call with no command line, is an error: agy's

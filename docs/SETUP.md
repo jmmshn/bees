@@ -92,7 +92,8 @@ What bs decided for agy, and why, is [DECISIONS.md R60](DECISIONS.md#configurati
 | `ok harness agy: <path> <version>` | agy is on `PATH`, at 1.4.6 or later (`FAIL` if older). |
 | `ok agy sign-in` | `agy models` answers with the three `SSH_*` unset, as workers run it. |
 | `ok agy ring` | agy can't be pushed a doorbell, so bs types it into an idle agy's empty input box; points at ADR-0011's watch list. |
-| `ok` / `WARN agy version` | `agy --version` against `agy.Probed` (1.4.6). agy updates itself (1.4.4 → 1.4.7 in one day), so a `WARN` naming what to re-probe (`.claude/skills/live-test/agy-probe.sh`) is expected after an update; `bs spawn` prints it too (bees-13.13.15). |
+| `ok` / `WARN agy model` | each `[worker.agy]` / `[queen.agy]` `model` against the names `agy models` lists: agy runs its default on an unknown one and says so only on screen (bees-13.13.22). |
+| `ok` / `WARN agy version` | `agy --version` against `agy.Probed` (1.5.29). agy updates itself (1.4.4 → 1.4.7 in one day), so a `WARN` naming what to re-probe (`.claude/skills/live-test/agy-probe.sh`) is expected after an update; `bs spawn` prints it too (bees-13.13.15). |
 | `ok` / `WARN agy mode` | the newest bs-started agy's log (`~/.gemini/antigravity-cli/log/`) shows `--mode accept-edits` took, not a fallback to asking about everything. |
 | `ok` / `WARN` / `FAIL herdr session <s>` | the herdr server runs and speaks the client's protocol (`FAIL` if not); `WARN` when the server is older than the client or herdr says it needs a restart: `herdr server stop` and start it again when no session you need runs. |
 

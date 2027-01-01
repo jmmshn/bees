@@ -175,3 +175,24 @@ func TestACustomGoalsFragmentIsTheKeepers(t *testing.T) {
 		t.Fatalf("command workspace section:\n%s", ws)
 	}
 }
+
+// QUEEN.md allows fast, non-blocking ephemeral helpers and lightweight subagents while
+// keeping project edits, builds, audits, and long tasks on workers; WORKER.md welcomes
+// lightweight subagents (bees-10.9).
+func TestLightweightSubagentsAndEphemeralHelpers(t *testing.T) {
+	q := prompt.Text(prompt.Queen, "web2", "agy", "git_worktree", []string{"pr"}, nil)
+	for _, want := range []string{
+		"Fast, non-blocking helpers and lightweight subagents",
+		"/tmp",
+		"$XDG_RUNTIME_DIR",
+		"still goes to a worker",
+	} {
+		if !strings.Contains(q, want) {
+			t.Errorf("queen prompt lacks %q:\n%s", want, q)
+		}
+	}
+	w := prompt.Text(prompt.Worker, "web2", "agy", "none", []string{"note"}, nil)
+	if !strings.Contains(w, "lightweight subagents") {
+		t.Errorf("worker prompt lacks lightweight subagents guidance:\n%s", w)
+	}
+}
